@@ -1,3 +1,4 @@
+
 import json
 import os
 import time
@@ -11,15 +12,29 @@ BASE_URL = "https://v3.football.api-sports.io/fixtures"
 if not API_KEY:
     raise SystemExit("API_KEY bulunamadi")
 
+LEAGUES = {
+    39: "Premier League",
+    78: "Bundesliga",
+    140: "La Liga",
+    135: "Serie A",
+    203: "Super Lig"
+}
+
+MAX_MATCHES = 10
+SEASONS = [2024, 2023, 2022]
+team_cache = {}
+
 with open("data/fixtures.json", encoding="utf-8") as f:
     fixtures = json.load(f).get("response", [])
 
 
 def get_last_matches(team_id):
+    if team_id in team_cache:
+        return team_cache[team_id]
+
     all_matches = []
 
-    # Son iki sezonu kontrol et
-    for season in [2026, 2025]:
+    for season in SEASONS:
         params = urllib.parse.urlencode({
             "team": team_id,
             "season": season,
@@ -31,7 +46,6 @@ def get_last_matches(team_id):
             headers={"x-apisports-key": API_KEY}
         )
 
-        # Dakikalik istek sinirini koru
         time.sleep(7)
 
         try:
@@ -60,15 +74,15 @@ def get_last_matches(team_id):
 
         except urllib.error.HTTPError as error:
             print("HTTP ERROR:", error.code, error.reason)
+
             if error.code == 429:
-                raise SystemExit(
-                    "API istek limiti doldu. Biraz bekleyip tekrar deneyin."
-                )
+                raise SystemExit("API istek limiti doldu.")
+
         except Exception as error:
             print("Data error:", error)
 
-    # Ayni maci iki kez sayma
     unique = {}
+
     for match in all_matches:
         fixture_id = match.get("fixture", {}).get("id")
         if fixture_id:
@@ -81,9 +95,11 @@ def get_last_matches(team_id):
         reverse=True
     )
 
-    print("Team:", team_id, "Past matches:", len(finished))
+    team_cache[team_id] = finished[:30]
 
-    return finished[:30]
+    print("Team:", team_id, "Past matches:", len(team_cache[team_id]))
+
+    return team_cache[team_id]
 
 
 def first_half_rate(matches):
@@ -103,13 +119,33 @@ def first_half_rate(matches):
     return sum(valid) / len(valid) * 100
 
 
+# Sadece belirledigimiz 5 ligdeki oynanmamis maclar
+selected = []
+
+for match in fixtures:
+    league_id = match.get("league", {}).get("id")
+    status = match.get("fixture", {}).get(
+        "status", {}
+    ).get("short")
+
+    if league_id in LEAGUES and status == "NS":
+        selected.append(match)
+
+selected.sort(
+    key=lambda m: m.get("fixture", {}).get("timestamp", 0)
+)
+
+selected = selected[:MAX_MATCHES]
+
+print("Selected matches:", len(selected))
+
 results = []
 
-# Ilk 5 maci kontrol et
-for match in fixtures[:5]:
+for match in selected:
     teams = match.get("teams", {})
     home = teams.get("home", {})
     away = teams.get("away", {})
+    league_id = match.get("league", {}).get("id")
 
     try:
         home_matches = get_last_matches(home["id"])
@@ -119,11 +155,7 @@ for match in fixtures[:5]:
         away_rate = first_half_rate(away_matches)
 
         if home_rate is None or away_rate is None:
-            print(
-                "Missing halftime data:",
-                home.get("name"),
-                away.get("name")
-            )
+            print("Missing halftime data:", home.get("name"), away.get("name"))
             continue
 
         combined_rate = (
@@ -132,6 +164,7 @@ for match in fixtures[:5]:
         ) * 100
 
         results.append({
+            "league": LEAGUES[league_id],
             "home": home.get("name"),
             "away": away.get("name"),
             "home_rate": round(home_rate, 1),
@@ -152,4 +185,5 @@ with open("data/analysis.json", "w", encoding="utf-8") as f:
 
 print("Analysis completed:", len(results))
 print("Fixture count:", len(fixtures))
+print("Selected match count:", len(selected))
 print("Analysis result count:", len(results))
