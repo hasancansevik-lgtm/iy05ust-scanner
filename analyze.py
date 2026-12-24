@@ -27,6 +27,10 @@ def get_last_matches(team_id):
     with urllib.request.urlopen(req, timeout=30) as response:
         data = json.loads(response.read().decode("utf-8"))
 
+    if data.get("errors"):
+        print("API ERROR:", data["errors"])
+    print("Team:", team_id, "Past matches:", len(data.get("response", [])))
+
     return data.get("response", [])
 
 def first_half_rate(matches):
@@ -47,8 +51,7 @@ def first_half_rate(matches):
 
 results = []
 
-# Gunun ilk 5 macini kontrol et
-for match in fixtures[:25]:
+for match in fixtures[:5]:
     teams = match.get("teams", {})
     home = teams.get("home", {})
     away = teams.get("away", {})
@@ -61,6 +64,7 @@ for match in fixtures[:25]:
         away_rate = first_half_rate(away_matches)
 
         if home_rate is None or away_rate is None:
+            print("Missing halftime data:", home.get("name"), away.get("name"))
             continue
 
         combined_rate = (
