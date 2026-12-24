@@ -85,3 +85,5 @@ with open("data/analysis.json", "w", encoding="utf-8") as f:
     json.dump(results, f, ensure_ascii=False, indent=2)
 
 print("Analysis completed:", len(results))
+print("Fixture count:", len(fixtures))
+print("Analysis result count:", len(results))
