@@ -1,16 +1,14 @@
-
 import json
 import os
 import time
 import urllib.request
 import urllib.parse
 import urllib.error
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 API_KEY = os.environ.get("API_KEY")
-BASE_URL = "https://v3.football.api-sports.io/fixtures"
-
-if not API_KEY:
-    raise SystemExit("API_KEY bulunamadi")
+BASE_URL = "https://v3.football.api-sports.io"
 
 LEAGUES = {
     39: "Premier League",
@@ -20,181 +18,201 @@ LEAGUES = {
     203: "Super Lig"
 }
 
-MAX_MATCHES = 10
 SEASONS = [2024, 2023, 2022]
-team_cache = {}
+MAX_MATCHES = 10
+MIN_RATE = 85
 
-with open("data/fixtures.json", encoding="utf-8") as f:
-    fixtures = json.load(f).get("response", [])
+if not API_KEY:
+    raise SystemExit("API_KEY bulunamadi")
+
+def api_get(endpoint, params):
+    query = urllib.parse.urlencode(params)
+    url = BASE_URL + endpoint + "?" + query
+
+    request = urllib.request.Request(
+        url,
+        headers={"x-apisports-key": API_KEY}
+    )
+
+    time.sleep(7)
+
+    with urllib.request.urlopen(request, timeout=30) as response:
+        data = json.loads(response.read().decode("utf-8"))
+
+    if data.get("errors"):
+        print("API ERROR:", data["errors"])
+        return []
+
+    return data.get("response", [])
 
 
-def get_last_matches(team_id):
-    if team_id in team_cache:
-        return team_cache[team_id]
+def load_today_fixtures():
+    today = datetime.now(
+        ZoneInfo("Europe/Istanbul")
+    ).date().isoformat()
 
-    all_matches = []
+    return api_get("/fixtures", {
+        "date": today,
+        "timezone": "Europe/Istanbul"
+    })
+
+
+def get_team_history(team_id):
+    all_matches = {}
 
     for season in SEASONS:
-        params = urllib.parse.urlencode({
+        matches = api_get("/fixtures", {
             "team": team_id,
             "season": season,
             "timezone": "Europe/Istanbul"
         })
 
-        req = urllib.request.Request(
-            BASE_URL + "?" + params,
-            headers={"x-apisports-key": API_KEY}
-        )
+        for match in matches:
+            status = match.get(
+                "fixture", {}
+            ).get("status", {}).get("short")
 
-        time.sleep(7)
+            fixture_id = match.get(
+                "fixture", {}
+            ).get("id")
 
-        try:
-            with urllib.request.urlopen(req, timeout=30) as response:
-                data = json.loads(response.read().decode("utf-8"))
+            if status in ["FT", "AET", "PEN"] and fixture_id:
+                all_matches[fixture_id] = match
 
-            if data.get("errors"):
-                print("API ERROR:", data["errors"])
-                continue
-
-            matches = data.get("response", [])
-
-            for match in matches:
-                status = match.get("fixture", {}).get(
-                    "status", {}
-                ).get("short")
-
-                if status in ["FT", "AET", "PEN"]:
-                    all_matches.append(match)
-
-            print(
-                "Team:", team_id,
-                "Season:", season,
-                "Matches:", len(matches)
-            )
-
-        except urllib.error.HTTPError as error:
-            print("HTTP ERROR:", error.code, error.reason)
-
-            if error.code == 429:
-                raise SystemExit("API istek limiti doldu.")
-
-        except Exception as error:
-            print("Data error:", error)
-
-    unique = {}
-
-    for match in all_matches:
-        fixture_id = match.get("fixture", {}).get("id")
-        if fixture_id:
-            unique[fixture_id] = match
-
-    finished = list(unique.values())
-
-    finished.sort(
-        key=lambda m: m.get("fixture", {}).get("timestamp", 0),
+    ordered = sorted(
+        all_matches.values(),
+        key=lambda m: m.get(
+            "fixture", {}
+        ).get("timestamp", 0),
         reverse=True
     )
 
-    team_cache[team_id] = finished[:30]
-
-    print("Team:", team_id, "Past matches:", len(team_cache[team_id]))
-
-    return team_cache[team_id]
+    return ordered[:30]
 
 
 def first_half_rate(matches):
     valid = []
 
     for match in matches:
-        halftime = match.get("score", {}).get("halftime", {})
+        halftime = match.get(
+            "score", {}
+        ).get("halftime", {})
+
         home = halftime.get("home")
         away = halftime.get("away")
 
         if home is not None and away is not None:
-            valid.append(1 if home + away >= 1 else 0)
+            valid.append(
+                1 if home + away >= 1 else 0
+            )
 
-    if not valid:
+    if len(valid) < 15:
         return None
 
     return sum(valid) / len(valid) * 100
 
 
-# Sadece belirledigimiz 5 ligdeki oynanmamis maclar
-selected = []
+def main():
+    fixtures = load_today_fixtures()
 
-for match in fixtures:
-    league_id = match.get("league", {}).get("id")
-    status = match.get("fixture", {}).get(
-        "status", {}
-    ).get("short")
+    print("Total fixtures:", len(fixtures))
 
-    if league_id in LEAGUES and status == "NS":
-        selected.append(match)
+    selected = []
 
-selected.sort(
-    key=lambda m: m.get("fixture", {}).get("timestamp", 0)
-)
+    for match in fixtures:
+        league_id = match.get(
+            "league", {}
+        ).get("id")
 
-selected = selected[:MAX_MATCHES]
+        status = match.get(
+            "fixture", {}
+        ).get("status", {}).get("short")
 
-print("Selected matches:", len(selected))
+        if league_id in LEAGUES and status == "NS":
+            selected.append(match)
 
-print("TODAY'S LEAGUES:")
-for match in fixtures:
-    league = match.get("league", {})
-    status = match.get("fixture", {}).get("status", {}).get("short")
-    print(
-        league.get("id"),
-        league.get("name"),
-        "|",
-        status
+    selected.sort(
+        key=lambda m: m.get(
+            "fixture", {}
+        ).get("timestamp", 0)
     )
-    
-results = []
 
-for match in selected:
-    teams = match.get("teams", {})
-    home = teams.get("home", {})
-    away = teams.get("away", {})
-    league_id = match.get("league", {}).get("id")
+    selected = selected[:MAX_MATCHES]
 
-    try:
-        home_matches = get_last_matches(home["id"])
-        away_matches = get_last_matches(away["id"])
+    print("Selected matches:", len(selected))
 
-        home_rate = first_half_rate(home_matches)
-        away_rate = first_half_rate(away_matches)
+    cache = {}
+    results = []
 
-        if home_rate is None or away_rate is None:
-            print("Missing halftime data:", home.get("name"), away.get("name"))
-            continue
+    for match in selected:
+        teams = match.get("teams", {})
+        home = teams.get("home", {})
+        away = teams.get("away", {})
 
-        combined_rate = (
-            1 - (1 - home_rate / 100) *
-            (1 - away_rate / 100)
-        ) * 100
+        home_id = home.get("id")
+        away_id = away.get("id")
 
-        results.append({
-            "league": LEAGUES[league_id],
-            "home": home.get("name"),
-            "away": away.get("name"),
-            "home_rate": round(home_rate, 1),
-            "away_rate": round(away_rate, 1),
-            "combined_rate": round(combined_rate, 1)
-        })
+        try:
+            for team_id in [home_id, away_id]:
+                if team_id not in cache:
+                    cache[team_id] = get_team_history(team_id)
 
-    except SystemExit:
-        raise
-    except Exception as error:
-        print("Data error:", error)
+            home_rate = first_half_rate(cache[home_id])
+            away_rate = first_half_rate(cache[away_id])
+
+            if home_rate is None or away_rate is None:
+                print("Insufficient history:", home.get("name"))
+                continue
+
+            # Bu deger istatistiksel bir on gostergedir,
+            # kalibre edilmis tahmin olasiligi degildir.
+            combined = (
+                home_rate + away_rate
+            ) / 2
+
+            if combined < MIN_RATE:
+                continue
+
+            results.append({
+                "league": LEAGUES[
+                    match["league"]["id"]
+                ],
+                "home": home.get("name"),
+                "away": away.get("name"),
+                "home_rate": round(home_rate, 1),
+                "away_rate": round(away_rate, 1),
+                "combined_rate": round(combined, 1)
+            })
+
+        except urllib.error.HTTPError as error:
+            print("HTTP ERROR:", error.code)
+            if error.code == 429:
+                print("Daily or minute API limit reached.")
+                break
+
+        except Exception as error:
+            print("MATCH ERROR:", error)
+
+    os.makedirs("data", exist_ok=True)
+
+    with open(
+        "data/analysis.json",
+        "w",
+        encoding="utf-8"
+    ) as file:
+        json.dump(
+            results,
+            file,
+            ensure_ascii=False,
+            indent=2
+        )
+
+    print("Analysis completed:", len(results))
+    print("Fixture count:", len(fixtures))
+    print("Selected match count:", len(selected))
+    print("Analysis result count:", len(results))
 
 
-os.makedirs("data", exist_ok=True)
+if __name__ == "__main__":
+    main()
 
-with open("data/analysis.json", "w", encoding="utf-8") as f:
-    json.dump(results, f, ensure_ascii=False, indent=2)
-
-print("Analysis completed:", len(results))
-print("Fixture count:", len(fixtures))
-print("Selected match count:", len(selected))
-print("Analysis result count:", len(results))
