@@ -1,7 +1,10 @@
+
 import json
 import os
 import urllib.request
 import urllib.parse
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 API_KEY = os.environ.get("API_KEY")
 BASE_URL = "https://v3.football.api-sports.io/fixtures"
@@ -12,10 +15,15 @@ if not API_KEY:
 with open("data/fixtures.json", encoding="utf-8") as f:
     fixtures = json.load(f).get("response", [])
 
+
 def get_last_matches(team_id):
+    today = datetime.now(ZoneInfo("Europe/Istanbul")).date()
+    start = today - timedelta(days=365)
+
     params = urllib.parse.urlencode({
         "team": team_id,
-        "last": 30,
+        "from": start.isoformat(),
+        "to": today.isoformat(),
         "timezone": "Europe/Istanbul"
     })
 
@@ -29,9 +37,24 @@ def get_last_matches(team_id):
 
     if data.get("errors"):
         print("API ERROR:", data["errors"])
-    print("Team:", team_id, "Past matches:", len(data.get("response", [])))
 
-    return data.get("response", [])
+    matches = data.get("response", [])
+
+    finished = [
+        m for m in matches
+        if m.get("fixture", {}).get("status", {}).get("short")
+        in ["FT", "AET", "PEN"]
+    ]
+
+    finished.sort(
+        key=lambda m: m.get("fixture", {}).get("timestamp", 0),
+        reverse=True
+    )
+
+    print("Team:", team_id, "Past matches:", len(finished))
+
+    return finished[:30]
+
 
 def first_half_rate(matches):
     valid = []
@@ -49,8 +72,10 @@ def first_half_rate(matches):
 
     return sum(valid) / len(valid) * 100
 
+
 results = []
 
+# Simdilik ilk 5 maci kontrol et
 for match in fixtures[:5]:
     teams = match.get("teams", {})
     home = teams.get("home", {})
@@ -64,7 +89,11 @@ for match in fixtures[:5]:
         away_rate = first_half_rate(away_matches)
 
         if home_rate is None or away_rate is None:
-            print("Missing halftime data:", home.get("name"), away.get("name"))
+            print(
+                "Missing halftime data:",
+                home.get("name"),
+                away.get("name")
+            )
             continue
 
         combined_rate = (
@@ -82,6 +111,7 @@ for match in fixtures[:5]:
 
     except Exception as error:
         print("Data error:", error)
+
 
 os.makedirs("data", exist_ok=True)
 
