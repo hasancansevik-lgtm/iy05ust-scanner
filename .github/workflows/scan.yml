@@ -1,4 +1,3 @@
-.github/workflows/scan.yml
 name: Daily Football Data
 
 on:
