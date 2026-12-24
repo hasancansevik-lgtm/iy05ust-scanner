@@ -2,7 +2,7 @@ name: Daily Football Data
 
 'on':
   schedule:
-    - cron: "0 6 * * *"
+    - cron: '0 6 * * *'
   workflow_dispatch:
 
 permissions:
@@ -21,7 +21,7 @@ jobs:
         run: |
           mkdir -p data
           TODAY=$(TZ=Europe/Istanbul date +%F)
-          curl -s "https://v3.football.api-sports.io/fixtures?date=$TODAY&timezone=Europe/Istanbul" \
+          curl --fail --silent --show-error "https://v3.football.api-sports.io/fixtures?date=$TODAY&timezone=Europe/Istanbul" \
             -H "x-apisports-key: $API_KEY" \
             -o data/fixtures.json
 
