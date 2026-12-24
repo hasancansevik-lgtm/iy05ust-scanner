@@ -2,12 +2,12 @@ import json
 import os
 import urllib.request
 import urllib.parse
-import math
-from datetime import datetime
-from zoneinfo import ZoneInfo
 
 API_KEY = os.environ.get("API_KEY")
 BASE_URL = "https://v3.football.api-sports.io/fixtures"
+
+if not API_KEY:
+    raise SystemExit("API_KEY bulunamadi")
 
 with open("data/fixtures.json", encoding="utf-8") as f:
     fixtures = json.load(f).get("response", [])
@@ -29,8 +29,8 @@ def get_last_matches(team_id):
 
     return data.get("response", [])
 
-def first_half_average(matches):
-    goals = []
+def first_half_rate(matches):
+    valid = []
 
     for match in matches:
         ht = match.get("score", {}).get("halftime", {})
@@ -38,68 +38,50 @@ def first_half_average(matches):
         away = ht.get("away")
 
         if home is not None and away is not None:
-            goals.append(home + away)
+            valid.append(1 if home + away >= 1 else 0)
 
-    if not goals:
+    if not valid:
         return None
 
-    return sum(goals) / len(goals)
-
-team_ids = set()
-
-for match in fixtures:
-    teams = match.get("teams", {})
-    home = teams.get("home", {}).get("id")
-    away = teams.get("away", {}).get("id")
-
-    if home and away:
-        team_ids.add(home)
-        team_ids.add(away)
-
-averages = {}
-
-for team_id in team_ids:
-    try:
-        matches = get_last_matches(team_id)
-        averages[team_id] = first_half_average(matches)
-    except Exception as e:
-        print("Team data error:", team_id, str(e))
+    return sum(valid) / len(valid) * 100
 
 results = []
 
-for match in fixtures:
+# Gunun ilk 5 macini kontrol et
+for match in fixtures[:5]:
     teams = match.get("teams", {})
     home = teams.get("home", {})
     away = teams.get("away", {})
 
-    home_id = home.get("id")
-    away_id = away.get("id")
+    try:
+        home_matches = get_last_matches(home["id"])
+        away_matches = get_last_matches(away["id"])
 
-    if home_id not in averages or away_id not in averages:
-        continue
+        home_rate = first_half_rate(home_matches)
+        away_rate = first_half_rate(away_matches)
 
-    h = averages[home_id]
-    a = averages[away_id]
+        if home_rate is None or away_rate is None:
+            continue
 
-    if h is None or a is None:
-        continue
+        combined_rate = (
+            1 - (1 - home_rate / 100) *
+            (1 - away_rate / 100)
+        ) * 100
 
-    average_goals = (h + a) / 2
-    probability = (1 - math.exp(-average_goals)) * 100
-
-    if probability >= 85:
         results.append({
             "home": home.get("name"),
             "away": away.get("name"),
-            "probability": round(probability, 1)
+            "home_rate": round(home_rate, 1),
+            "away_rate": round(away_rate, 1),
+            "combined_rate": round(combined_rate, 1)
         })
 
-results.sort(key=lambda x: x["probability"], reverse=True)
-results = results[:5]
+    except Exception as error:
+        print("Data error:", error)
 
 os.makedirs("data", exist_ok=True)
 
-with open("data/predictions.json", "w", encoding="utf-8") as f:
+with open("data/analysis.json", "w", encoding="utf-8") as f:
     json.dump(results, f, ensure_ascii=False, indent=2)
 
-print("Analysis completed. Matches found:", len(results))
+print("Analysis completed:", len(results))
