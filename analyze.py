@@ -139,6 +139,17 @@ selected = selected[:MAX_MATCHES]
 
 print("Selected matches:", len(selected))
 
+print("TODAY'S LEAGUES:")
+for match in fixtures:
+    league = match.get("league", {})
+    status = match.get("fixture", {}).get("status", {}).get("short")
+    print(
+        league.get("id"),
+        league.get("name"),
+        "|",
+        status
+    )
+    
 results = []
 
 for match in selected:
