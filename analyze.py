@@ -1,10 +1,9 @@
-
 import json
 import os
+import time
 import urllib.request
 import urllib.parse
-from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
+import urllib.error
 
 API_KEY = os.environ.get("API_KEY")
 BASE_URL = "https://v3.football.api-sports.io/fixtures"
@@ -17,34 +16,65 @@ with open("data/fixtures.json", encoding="utf-8") as f:
 
 
 def get_last_matches(team_id):
-    today = datetime.now(ZoneInfo("Europe/Istanbul")).date()
-    start = today - timedelta(days=365)
+    all_matches = []
 
-    params = urllib.parse.urlencode({
-        "team": team_id,
-        "from": start.isoformat(),
-        "to": today.isoformat(),
-        "timezone": "Europe/Istanbul"
-    })
+    # Son iki sezonu kontrol et
+    for season in [2026, 2025]:
+        params = urllib.parse.urlencode({
+            "team": team_id,
+            "season": season,
+            "timezone": "Europe/Istanbul"
+        })
 
-    req = urllib.request.Request(
-        BASE_URL + "?" + params,
-        headers={"x-apisports-key": API_KEY}
-    )
+        req = urllib.request.Request(
+            BASE_URL + "?" + params,
+            headers={"x-apisports-key": API_KEY}
+        )
 
-    with urllib.request.urlopen(req, timeout=30) as response:
-        data = json.loads(response.read().decode("utf-8"))
+        # Dakikalik istek sinirini koru
+        time.sleep(7)
 
-    if data.get("errors"):
-        print("API ERROR:", data["errors"])
+        try:
+            with urllib.request.urlopen(req, timeout=30) as response:
+                data = json.loads(response.read().decode("utf-8"))
 
-    matches = data.get("response", [])
+            if data.get("errors"):
+                print("API ERROR:", data["errors"])
+                continue
 
-    finished = [
-        m for m in matches
-        if m.get("fixture", {}).get("status", {}).get("short")
-        in ["FT", "AET", "PEN"]
-    ]
+            matches = data.get("response", [])
+
+            for match in matches:
+                status = match.get("fixture", {}).get(
+                    "status", {}
+                ).get("short")
+
+                if status in ["FT", "AET", "PEN"]:
+                    all_matches.append(match)
+
+            print(
+                "Team:", team_id,
+                "Season:", season,
+                "Matches:", len(matches)
+            )
+
+        except urllib.error.HTTPError as error:
+            print("HTTP ERROR:", error.code, error.reason)
+            if error.code == 429:
+                raise SystemExit(
+                    "API istek limiti doldu. Biraz bekleyip tekrar deneyin."
+                )
+        except Exception as error:
+            print("Data error:", error)
+
+    # Ayni maci iki kez sayma
+    unique = {}
+    for match in all_matches:
+        fixture_id = match.get("fixture", {}).get("id")
+        if fixture_id:
+            unique[fixture_id] = match
+
+    finished = list(unique.values())
 
     finished.sort(
         key=lambda m: m.get("fixture", {}).get("timestamp", 0),
@@ -60,9 +90,9 @@ def first_half_rate(matches):
     valid = []
 
     for match in matches:
-        ht = match.get("score", {}).get("halftime", {})
-        home = ht.get("home")
-        away = ht.get("away")
+        halftime = match.get("score", {}).get("halftime", {})
+        home = halftime.get("home")
+        away = halftime.get("away")
 
         if home is not None and away is not None:
             valid.append(1 if home + away >= 1 else 0)
@@ -75,7 +105,7 @@ def first_half_rate(matches):
 
 results = []
 
-# Simdilik ilk 5 maci kontrol et
+# Ilk 5 maci kontrol et
 for match in fixtures[:5]:
     teams = match.get("teams", {})
     home = teams.get("home", {})
@@ -109,6 +139,8 @@ for match in fixtures[:5]:
             "combined_rate": round(combined_rate, 1)
         })
 
+    except SystemExit:
+        raise
     except Exception as error:
         print("Data error:", error)
 
