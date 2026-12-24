@@ -48,7 +48,7 @@ def first_half_rate(matches):
 results = []
 
 # Gunun ilk 5 macini kontrol et
-for match in fixtures[:5]:
+for match in fixtures[:25]:
     teams = match.get("teams", {})
     home = teams.get("home", {})
     away = teams.get("away", {})
