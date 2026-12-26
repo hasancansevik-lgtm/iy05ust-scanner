@@ -1,1 +1,10 @@
-[]
+[
+  {
+    "league": "Premier League",
+    "home": "Newcastle",
+    "away": "Manchester City",
+    "home_rate": 90.0,
+    "away_rate": 80.0,
+    "combined_rate": 85.0
+  }
+]
